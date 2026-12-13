@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PRE-TOKEN LEDGER — farm before the token exists</title>
+<link rel="stylesheet" href="app.css"></head>
+<body>
+<header class="top">
+  <div class="brand"><div class="mark">◈</div><div>
+    <h1>PRE-TOKEN LEDGER</h1>
+    <p class="slogan">Farm before the token exists. Every row is priced, every farm is costed.</p>
+  </div></div>
+  <div class="stamp" id="stamp"></div>
+</header>
+
+<section class="stats" id="stats"></section>
+
+<section class="model">
+  <h2>How a row gets its price — no hardcoded names</h2>
+  <div class="formula">implied value = TVL × category multiple × growth × age × reach</div>
+  <div class="modelgrid">
+    <div><b>Category multiple</b><span>Median mcap/TVL of live-token protocols in the same category, measured from this snapshot itself, clamped 0.08–4×.</span></div>
+    <div><b>Custodial haircut</b><span>Risk curators, allocators, CDPs and RWA hold other people's capital: multiple cut to 42–70% after blending with the global median, because a token earns fees on TVL, not the principal.</span></div>
+    <div><b>Growth factor</b><span>7-day TVL change, clamped ±35%, mapped 0.55–1.65×. Missing data is neutral, never rewarded.</span></div>
+    <div><b>Age factor</b><span>Days tracked with no token recorded, log-scaled 0.55–1.45×. A long tokenless record is proven demand; a new listing may be rented TVL.</span></div>
+    <div><b>Reach factor</b><span>Chains served, square-root scaled 0.85–1.35×. Distribution a future token can monetise.</span></div>
+    <div><b>Live tokens set aside</b><span>Protocols that already record a token never enter the board. Wrapped, staked and bridged products are excluded from the early list.</span></div>
+  </div>
+</section>
+
+<section class="controls">
+  <input id="q" type="search" placeholder="Search protocol, category, chain…">
+  <select id="cat"><option value="">All categories</option></select>
+  <select id="chain"><option value="">All chains</option></select>
+  <select id="tier"><option value="">All tiers</option><option>WATCHLIST</option><option>EARLY</option><option>DEEP EARLY</option></select>
+  <select id="sort">
+    <option value="rank">Sort: implied value</option><option value="tvl">Sort: TVL</option>
+    <option value="growth">Sort: 7d growth</option><option value="conf">Sort: confidence</option>
+    <option value="cheap">Sort: cheapest farm</option>
+  </select>
+  <label class="check"><input type="checkbox" id="watchOnly"> Watchlist only</label>
+  <span id="count" class="count"></span>
+</section>
+
+<main class="layout">
+  <section class="board">
+    <div class="thead"><span>#</span><span>Protocol</span><span>Implied value</span><span>TVL</span><span>7d</span><span>Conf.</span><span>Farm</span></div>
+    <div id="rows"></div>
+  </section>
+  <aside class="detail" id="detail"></aside>
+</main>
+
+<section class="foot">
+  <h2>Reading this board honestly</h2>
+  <p>Implied value is this entry's claim about what a token would be worth if the protocol's record stayed exactly as the snapshot shows — it is not a prediction that a token will be issued, and “records no token” means the snapshot carries none, not proof that none exists. Farm plans state a capital size, a gas budget and a number of weeks because an uncosted plan is a slogan. The watchlist is the floor, never the ceiling: most rows here sit below the $50M floor, which is where a radar earns its keep.</p>
+</section>
+<script src="../data.js"></script>
+<script src="app.js"></script>
+</body></html>
