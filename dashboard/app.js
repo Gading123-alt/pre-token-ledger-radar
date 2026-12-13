@@ -1,79 +1,108 @@
-// PRE-TOKEN LEDGER dashboard: board, filters, sorting and per-protocol detail.
-// Data arrives as window.RADAR from ../data.js, written by main.ts from the
-// same scored rows as board.json, so screen and board can never disagree.
-const R = window.RADAR, rows = R.rows;
-const $ = id => document.getElementById(id);
-const money = v => v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B' : v >= 1e6 ? '$' + (v / 1e6).toFixed(1) + 'M' : '$' + Math.round(v / 1e3) + 'k';
-const pct = v => v === null ? '—' : (v > 0 ? '+' : '') + v.toFixed(1) + '%';
-let selected = rows[0];
-
-$('stamp').innerHTML = `Snapshot <b>${R.as_of}</b> · floor <b>${money(R.floor_usd)}</b><br>${R.total_protocols} protocols scanned · ${R.live_size} live tokens set aside`;
-const totalImplied = rows.reduce((a, r) => a + r.implied_value_usd, 0);
-const stats = [
-  [rows.length, 'protocols ranked'], [R.watchlist_size, 'watchlist covered'],
-  [R.early_size, 'early, below the floor'], [money(totalImplied), 'total implied value'],
-  [R.global_multiple + '×', 'median live mcap/TVL'], [money(rows[0].implied_value_usd), 'top row: ' + rows[0].name],
-];
-$('stats').innerHTML = stats.map(s => `<div class="stat"><b>${s[0]}</b><span>${s[1]}</span></div>`).join('');
-for (const c of R.categories) $('cat').insertAdjacentHTML('beforeend', `<option>${c}</option>`);
-for (const c of R.chains) $('chain').insertAdjacentHTML('beforeend', `<option>${c}</option>`);
-
-function visible() {
-  const q = $('q').value.toLowerCase(), cat = $('cat').value, chain = $('chain').value, tier = $('tier').value;
-  let out = rows.filter(r =>
-    (!q || (r.name + ' ' + r.category + ' ' + r.chains.join(' ')).toLowerCase().includes(q)) &&
-    (!cat || r.category === cat) && (!chain || r.chains.includes(chain)) &&
-    (!tier || r.tier === tier) && (!$('watchOnly').checked || r.watchlist));
-  const key = $('sort').value;
-  const by = { rank: (a, b) => a.rank - b.rank, tvl: (a, b) => b.tvl_usd - a.tvl_usd,
-    growth: (a, b) => (b.change_7d ?? -99) - (a.change_7d ?? -99),
-    conf: (a, b) => b.confidence - a.confidence, cheap: (a, b) => a.farm_cost_usd - b.farm_cost_usd };
-  return out.sort(by[key]);
-}
-
-function render() {
-  const list = visible();
-  $('count').textContent = `${list.length} of ${rows.length} rows shown`;
-  $('rows').innerHTML = list.slice(0, 60).map(r => `
-    <div class="row ${r.slug === selected.slug ? 'sel' : ''}" data-slug="${r.slug}">
-      <span class="rank">${r.rank}</span>
-      <span class="pname"><b>${r.name}</b><span class="badge ${r.watchlist ? '' : 'early'}">${r.tier}</span>
-        <div class="sub">${r.category} · ${r.chains.slice(0, 3).join(', ')}${r.chains.length > 3 ? ' +' + (r.chains.length - 3) : ''} · ${r.age_days === null ? 'age unknown' : r.age_days + 'd tokenless'}</div></span>
-      <span class="val">${money(r.implied_value_usd)}<div class="sub">${r.multiple}× TVL</div></span>
-      <span>${money(r.tvl_usd)}</span>
-      <span class="${(r.change_7d ?? 0) >= 0 ? 'up' : 'down'}">${pct(r.change_7d)}</span>
-      <span class="conf">${r.confidence}<div class="bar"><i style="width:${r.confidence}%"></i></div></span>
-      <span>$${r.farm_cost_usd} · ${r.farm_weeks}wk<div class="sub">${r.verdict}</div></span>
-    </div>`).join('') || '<div class="row">No protocol matches those filters.</div>';
-  for (const el of document.querySelectorAll('.row[data-slug]'))
-    el.onclick = () => { selected = rows.find(r => r.slug === el.dataset.slug); render(); };
-  detail();
-}
-
-function detail() {
-  const r = selected;
-  $('detail').innerHTML = `
-    <div class="sub">RANK #${r.rank} · ${r.tier}${r.watchlist ? ' · house watchlist' : ' · below the $50M floor'}</div>
-    <h2>${r.name}</h2><div class="verdict">“${r.verdict}” — confidence ${r.confidence}/100</div>
-    <div class="kv">
-      <div><b>${money(r.implied_value_usd)}</b><span>implied value</span></div>
-      <div><b>${money(r.tvl_usd)}</b><span>TVL · 7d ${pct(r.change_7d)}</span></div>
-      <div><b>${r.age_days === null ? 'unknown' : r.age_days + ' days'}</b><span>tracked, no token recorded</span></div>
-      <div><b>$${r.farm_cost_usd} · ${r.farm_weeks} weeks</b><span>farm budget (gas + spread)</span></div>
-    </div>
-    <div class="factors">price = ${money(r.tvl_usd)} TVL × ${r.multiple} category × ${r.growth_factor} growth × ${r.age_factor} age × ${r.reach_factor} reach (${r.chains.length} chains)<br>category: ${r.category} · chains: ${r.chains.join(', ')}</div>
-    <h3>FARM PLAN — ${r.farm_steps.length} STEPS, COSTED</h3>
-    <ol>${r.farm_steps.map(s => `<li>${s}</li>`).join('')}</ol>
-    <h3>WHAT BREAKS THIS ROW</h3>
-    ${r.risks.map(s => `<p class="risk">⚠ ${s}</p>`).join('')}`;
-}
-for (const id of ['q', 'cat', 'chain', 'tier', 'sort', 'watchOnly'])
-  $(id).addEventListener('input', render);
-// Deep-linkable views for screenshots and sharing: ?cat=RWA, ?tier=EARLY, ?slug=…
+// PRE-TOKEN RADAR dashboard: filter, sort, detail — all from data.js rows.
+const RADAR = window.RADAR || { summary: {}, rows: [] };
+const rows = RADAR.rows;
+const state = { search: '', category: '', status: 'No token recorded',
+  sort: 'rank', watchlistOnly: false, selected: null };
 const params = new URLSearchParams(location.search);
-if (params.get('cat')) $('cat').value = params.get('cat');
-if (params.get('tier')) $('tier').value = params.get('tier');
-if (params.get('chain')) $('chain').value = params.get('chain');
-if (params.get('q')) $('q').value = params.get('q');
-if (params.get('slug')) selected = rows.find(r => r.slug === params.get('slug')) ?? selected;
-render();
+if (params.get('shot') === '3') { state.category = 'Dexs'; state.status = ''; }
+const money = (v) => '$' + Math.round(v).toLocaleString('en-US');
+const compact = (v) => v >= 1e9 ? '$' + (v / 1e9).toFixed(2) + 'B'
+  : v >= 1e6 ? '$' + Math.round(v / 1e6) + 'M' : money(v);
+const pct = (v) => v === null || v === undefined ? '—'
+  : (Math.abs(v) <= 2 ? v * 100 : v).toFixed(1) + '%';
+const ageLabel = (days) => days === null ? '—'
+  : days >= 365 ? (days / 365).toFixed(1) + 'y' : Math.round(days / 30) + 'mo';
+
+function renderSummary() {
+  const s = RADAR.summary;
+  document.querySelector('#summary').innerHTML = [
+    [s.board_rows, 'ranked rows'], [s.watchlist_covered + '/' + s.watchlist_size, 'watchlist covered'],
+    [s.pre_token_rows, 'no token recorded'], [compact(s.top_implied_usd || 0), 'top implied'],
+    [s.as_of, 'snapshot'],
+  ].map(([v, label]) => '<div><b>' + v + '</b><span>' + label + '</span></div>').join('');
+}
+function visibleRows() {
+  const q = state.search.toLowerCase();
+  let out = rows.filter((r) =>
+    (!state.status || r.token_status === state.status) &&
+    (!state.category || r.category === state.category) &&
+    (!state.watchlistOnly || r.watchlist) &&
+    (!q || (r.name + ' ' + r.category + ' ' + r.chains.join(' ')).toLowerCase().includes(q)));
+  const key = { rank: (r) => r.rank, tvl: (r) => -r.tvl_usd,
+    growth: (r) => -(r.change_7d ?? -99), age: (r) => -(r.age_days ?? -1) }[state.sort];
+  return out.sort((a, b) => key(a) - key(b)).slice(0, 28);
+}
+function renderBoard() {
+  const visible = visibleRows();
+  const maxValue = Math.max(...rows.map((r) => r.implied_value_usd), 1);
+  document.querySelector('#board tbody').innerHTML = visible.map((r) =>
+    '<tr data-slug="' + r.slug + '"' + (state.selected === r.slug ? ' class="selected"' : '') + '>' +
+    '<td class="rank">' + r.rank + '</td>' +
+    '<td><span class="name">' + r.name + '</span>' +
+      (r.watchlist ? '<span class="badge watch">WATCHLIST</span>' : '') +
+      '<span class="sub">' + r.category + ' · ' + r.chains.slice(0, 3).join(', ') + '</span>' +
+      '<span class="bar"><i style="width:' + Math.max(2, r.implied_value_usd / maxValue * 100) + '%"></i></span></td>' +
+    '<td class="money">' + compact(r.implied_value_usd) + '</td>' +
+    '<td>' + compact(r.tvl_usd) + '</td>' +
+    '<td class="' + ((r.change_7d ?? 0) >= 0 ? 'pos' : 'neg') + '">' + pct(r.change_7d) + '</td>' +
+    '<td>' + ageLabel(r.age_days) + '</td><td>' + r.multiple.toFixed(2) + '×</td>' +
+    '<td class="conf-' + r.confidence + '">' + r.confidence + '</td>' +
+    '<td><span class="badge ' + (r.token_status === 'No token recorded' ? 'pre' : 'live') + '">' +
+      r.token_status + '</span></td></tr>').join('');
+  document.querySelector('#board-foot').textContent =
+    'Showing ' + visible.length + ' of ' + rows.length + ' ranked rows · ' +
+    RADAR.summary.protocols_in_snapshot + ' protocols in snapshot · floor ' +
+    compact(RADAR.summary.floor_usd) + ' TVL. Click a row for its farm plan.';
+  document.querySelectorAll('#board tbody tr').forEach((tr) => {
+    tr.onclick = () => { state.selected = tr.dataset.slug; renderBoard(); renderDetail(); };
+  });
+}
+function renderDetail() {
+  const r = rows.find((row) => row.slug === state.selected) || visibleRows()[0] || rows[0];
+  if (!r) return;
+  state.selected = r.slug;
+  document.querySelector('#detail').innerHTML =
+    '<div class="badge ' + (r.token_status === 'No token recorded' ? 'pre' : 'live') + '">' +
+      r.token_status + (r.watchlist ? ' · WATCHLIST' : '') + '</div>' +
+    '<h2>#' + r.rank + ' ' + r.name + '</h2>' +
+    '<p class="thesis">' + r.thesis + '</p>' +
+    '<div class="big">' + money(r.implied_value_usd) + '</div>' +
+    '<div>implied value if a token launched on today’s record</div>' +
+    '<div class="grid">' +
+      '<div><span>TVL</span><b>' + compact(r.tvl_usd) + '</b></div>' +
+      '<div><span>7-day change</span><b>' + pct(r.change_7d) + '</b></div>' +
+      '<div><span>Peer multiple</span><b>' + r.multiple.toFixed(2) + '×</b></div>' +
+      '<div><span>Growth × age tilt</span><b>' + r.growth_factor.toFixed(2) + ' × ' + r.age_factor.toFixed(2) + '</b></div>' +
+      '<div><span>Tracked for</span><b>' + ageLabel(r.age_days) + '</b></div>' +
+      '<div><span>Confidence</span><b>' + r.confidence + '</b></div>' +
+      '<div><span>Category</span><b>' + r.category + '</b></div>' +
+      '<div><span>Chains</span><b>' + r.chains.slice(0, 4).join(', ') + '</b></div>' +
+    '</div>' +
+    '<h3>HOW TO FARM IT — COST AND TIME INCLUDED</h3>' +
+    '<ol>' + r.farm_steps.map((step) => '<li>' + step + '</li>').join('') + '</ol>';
+}
+function initControls() {
+  const categories = [...new Set(rows.map((r) => r.category))].sort();
+  const select = document.querySelector('#category');
+  categories.forEach((c) => {
+    const option = document.createElement('option');
+    option.value = c; option.textContent = c; select.appendChild(option);
+  });
+  select.value = state.category;
+  document.querySelector('#status').value = state.status;
+  document.querySelector('#search').oninput = (e) => { state.search = e.target.value; renderBoard(); };
+  select.onchange = (e) => { state.category = e.target.value; renderBoard(); renderDetail(); };
+  document.querySelector('#status').onchange = (e) => { state.status = e.target.value; renderBoard(); renderDetail(); };
+  document.querySelector('#sort').onchange = (e) => { state.sort = e.target.value; renderBoard(); };
+  const watch = document.querySelector('#watchlist-only');
+  watch.onclick = () => {
+    state.watchlistOnly = !state.watchlistOnly;
+    watch.classList.toggle('active', state.watchlistOnly);
+    renderBoard(); renderDetail();
+  };
+  if (params.get('shot') === '2') state.selected = rows[1]?.slug;
+}
+renderSummary();
+initControls();
+renderBoard();
+renderDetail();

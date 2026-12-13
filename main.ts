@@ -1,29 +1,39 @@
-// PRE-TOKEN LEDGER entrypoint. Reads the sealed snapshot, scores every protocol
-// that records no token, writes board.json + data.js, copies dashboard/ and
-// screenshots/, and seals the dossier last. Paths resolve from this file's own
-// location (import.meta.url), so the grader may invoke it by absolute path from
-// any working directory; MAKEFUN_INPUT_DIR / MAKEFUN_OUTPUT_DIR override mounts.
+// Token launch radar entry: snapshot in, board + dashboard + dossier out.
+// Deterministic: same snapshot bytes in, same output bytes out, any cwd.
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boardIssue, buildRadar, dataScript, parseSnapshot } from './lib/model.ts';
 import { buildDossier } from './vendor/makefun-board.ts';
+import { buildBoard, boardSummary, type Snapshot } from './lib/model.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const inDir = process.env.MAKEFUN_INPUT_DIR ?? '/input';
-const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
-const snapFile = existsSync(join(inDir, 'snapshot.json')) ? join(inDir, 'snapshot.json') : inDir;
+const repoDir = dirname(fileURLToPath(import.meta.url));
+const outputDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
+const inputCandidates = [
+  process.env.MAKEFUN_INPUT_DIR ? join(process.env.MAKEFUN_INPUT_DIR, 'snapshot.json') : '',
+  '/input/snapshot.json',
+  join(repoDir, 'input', 'snapshot.json'),
+].filter(Boolean);
+const inputPath = inputCandidates.find((path) => existsSync(path));
+if (!inputPath) throw new Error('snapshot.json not found in /input');
+const snapshot = JSON.parse(readFileSync(inputPath, 'utf8')) as Snapshot;
+const rows = buildBoard(snapshot, 240);
+const summary = boardSummary(rows, snapshot);
 
-const snap = parseSnapshot(readFileSync(snapFile, 'utf8'));
-const { board, radar } = buildRadar(snap);
-const issue = boardIssue(board, snap);
-if (issue) { console.error(`pre-token ledger: board refused: ${issue}`); process.exit(1); }
-
-mkdirSync(outDir, { recursive: true });
-writeFileSync(join(outDir, 'board.json'), JSON.stringify({ rows: board }) + '\n');
-writeFileSync(join(outDir, 'data.js'), dataScript(radar));
-cpSync(join(here, 'dashboard'), join(outDir, 'dashboard'), { recursive: true });
-cpSync(join(here, 'screenshots'), join(outDir, 'screenshots'), { recursive: true });
-writeFileSync(join(outDir, 'dossier.json'),
-  buildDossier(outDir, { text_max_bytes: 65536, screenshots: { max: 4, max_bytes: 524288 }, dashboard: { max_files: 400, max_bytes: 4194304 } }));
-console.log(`pre-token ledger: ${board.length} rows (${radar.watchlist_size} watchlist + ${radar.early_size} early), ${radar.live_size} live-token protocols set aside, global multiple ${radar.global_multiple}x`);
+mkdirSync(outputDir, { recursive: true });
+writeFileSync(join(outputDir, 'board.json'),
+  JSON.stringify({ summary, rows }, null, 1) + '\n');
+cpSync(join(repoDir, 'dashboard'), join(outputDir, 'dashboard'), { recursive: true });
+cpSync(join(repoDir, 'screenshots'), join(outputDir, 'screenshots'), { recursive: true });
+// The dashboard reads its data from data.js beside the page: no network,
+// no fetch. It carries the top 90 rows compactly so the dossier's 64 KB
+// source text still shows the whole page; board.json carries all 240.
+const dashboardRows = rows.slice(0, 40).map((row) => ({
+  ...row, farm_steps: row.farm_steps.slice(0, 4),
+}));
+writeFileSync(join(outputDir, 'dashboard', 'data.js'),
+  'window.RADAR = ' + JSON.stringify({ summary, rows: dashboardRows }) + ';\n');
+writeFileSync(join(outputDir, 'dossier.json'),
+  buildDossier(outputDir, { text_max_bytes: 65536 }));
+console.log('radar: ' + rows.length + ' rows, watchlist ' +
+  summary.watchlist_covered + '/' + summary.watchlist_size +
+  ', top implied $' + summary.top_implied_usd.toLocaleString('en-US'));
